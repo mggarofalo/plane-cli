@@ -155,6 +155,15 @@ Run `plane resolution` for a full reference covering supported entities, matchin
 
 Plane uses cursor-based pagination. The `--all` flag loops through pages accumulating results, then wraps them in a `{"results": [...], "total_count": N}` envelope (stripping pagination metadata like `next_cursor`). Per-page is clamped to 1-100.
 
+## OpenSpec
+
+Specs live in `openspec/specs/<capability>/spec.md`; proposed changes in `openspec/changes/<change>/`. `openspec/config.yaml` holds the rules every change follows. The OpenSpec skills (`/openspec-propose`, `/openspec-apply-change`, `/openspec-archive-change`, …) are in `.claude/skills/` and `.agents/skills/`; the `openspec` CLI does the same from a shell.
+
+- **Spec before code.** A `feat` or `fix` change that alters behaviour starts with an OpenSpec change (proposal, delta specs, design if needed, tasks) committed on the branch before the implementation. Pure refactoring, docs, tooling, CI and dependency bumps don't need one.
+- **Naming.** Name the change `<slug>` (e.g. `field-extraction`), matching the branch `<type>/<slug>`, so change, branch and PR line up.
+- **Validate.** `openspec validate <change> --strict` passes before the PR is opened.
+- **Archive on the branch.** When every task is done, run `openspec archive <change> -y` as the last commit on the implementing branch, before the squash-merge, so code and specs land in one commit. Never archive in a separate PR after merge.
+
 ## Conventions
 
 ### Code style

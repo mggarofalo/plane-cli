@@ -1,0 +1,42 @@
+schema: spec-driven
+
+context: |
+  plane-cli is a single-owner Go CLI and stdio MCP server for the Plane API.
+  Its main users are AI agents (Claude Code, Codex) driving Plane from scripts,
+  so stdout content, exit codes, flag names and MCP tool names are a contract.
+
+  Almost every resource command is generated at runtime from Plane's public
+  API docs (developers.plane.so), which the project does not control. Specs
+  describe the generation, parsing and execution rules, not individual Plane
+  endpoints; never spec a Plane endpoint's own fields or responses.
+
+  Unit tests cannot reach a Plane instance. Behaviour that depends on the real
+  API is proven with test_live.sh, which needs a configured `plane auth login`
+  and is run by the owner, not in CI.
+
+  Name each OpenSpec change `<slug>` and its branch `<type>/<slug>` so
+  change, branch and PR line up. This repository is public: keep issue-tracker
+  ids and links out of changes, commits and PRs.
+
+  Build, commit, hook and global-flag-sync rules are in AGENTS.md; they are
+  binding and not repeated here.
+
+rules:
+  proposal:
+    - State what is out of scope.
+    - Say whether the change alters anything scripts or agents rely on (stdout format, exit codes, flag or subcommand names, MCP tool names or schemas, the generated skill); mark an incompatible change **BREAKING**.
+  specs:
+    - Use a flat layout, `specs/<capability>/spec.md`, named for a durable behaviour (e.g. `name-resolution`), never for a package, PR or task.
+    - Scenarios name the exact command and flags, and say which stream (stdout or stderr) carries the output and which exit code results.
+  design:
+    - Name the package (`cmd`, `internal/<pkg>`) that owns each new piece.
+    - Say whether the MCP server path needs the same change; `internal/mcpserver` reimplements parts of `internal/cmdgen` (naming, execution, resolution) rather than calling them.
+  tasks:
+    - Put refactoring tasks (behaviour unchanged, tests still green) before tasks that change behaviour.
+    - Put unit tests in the same task as the behaviour they cover.
+    - When behaviour depends on the live Plane API, add a task to extend test_live.sh and a separate task for the owner to run it.
+
+operations:
+  archive:
+    guidance:
+      - Archive on the change's branch as the last commit before squash-merge, after every task is done, so code and specs land in one squash commit and main never holds code whose spec is still an open change.
