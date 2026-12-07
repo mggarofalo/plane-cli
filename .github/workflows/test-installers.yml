@@ -297,7 +297,7 @@ jobs:
         run: |
           $InstallDir = Join-Path $env:TEMP "plane-test-basic"
 
-          & .\install.ps1 -InstallDir $InstallDir
+          $env:PLANE_INSTALL_DIR = $InstallDir; & .\install.ps1
 
           $BinaryPath = Join-Path $InstallDir "plane.exe"
           if (-not (Test-Path $BinaryPath)) {
@@ -320,7 +320,7 @@ jobs:
           try {
             if (Test-Path $SettingsFile) { Remove-Item $SettingsFile }
 
-            & .\install.ps1 -InstallDir $InstallDir -WithMcp
+            $env:PLANE_INSTALL_DIR = $InstallDir; $env:PLANE_WITH_MCP = '1'; & .\install.ps1
 
             if (-not (Test-Path $SettingsFile)) {
               Write-Error "FAIL: settings.json not created at $SettingsFile"
@@ -369,7 +369,7 @@ jobs:
           '@
             Set-Content $SettingsFile $ExistingSettings
 
-            & .\install.ps1 -InstallDir $InstallDir -WithMcp
+            $env:PLANE_INSTALL_DIR = $InstallDir; $env:PLANE_WITH_MCP = '1'; & .\install.ps1
 
             $Content = Get-Content $SettingsFile -Raw
 
@@ -413,7 +413,7 @@ jobs:
             [System.IO.File]::WriteAllText($SettingsFile, $Corrupt)
 
             $env:PLANE_WITH_MCP = '1'
-            & .\install.ps1 -InstallDir $InstallDir
+            $env:PLANE_INSTALL_DIR = $InstallDir; & .\install.ps1
             $InstallerExitCode = $LASTEXITCODE
 
             $Content = [System.IO.File]::ReadAllText($SettingsFile)
@@ -452,7 +452,7 @@ jobs:
           Add-Content "mock/$ZipName" "tampered"
 
           # Run installer — expected to fail (exit 1 sets $LASTEXITCODE, not a catchable exception)
-          & .\install.ps1 -InstallDir $InstallDir
+          $env:PLANE_INSTALL_DIR = $InstallDir; & .\install.ps1
           $InstallerExitCode = $LASTEXITCODE
 
           # Restore archive
@@ -480,8 +480,8 @@ jobs:
           if (Test-Path $SettingsFile) { Remove-Item $SettingsFile }
 
           try {
-            & .\install.ps1 -InstallDir $InstallDir -WithMcp
-            & .\install.ps1 -InstallDir $InstallDir -WithMcp
+            $env:PLANE_INSTALL_DIR = $InstallDir; $env:PLANE_WITH_MCP = '1'; & .\install.ps1
+            $env:PLANE_INSTALL_DIR = $InstallDir; $env:PLANE_WITH_MCP = '1'; & .\install.ps1
 
             $BinaryPath = Join-Path $InstallDir "plane.exe"
             if (-not (Test-Path $BinaryPath)) {
