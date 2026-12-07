@@ -736,3 +736,15 @@ func TestCheckRequiredFlags_SortedNames(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestCheckRequiredFlags_DuplicateNamedOnce(t *testing.T) {
+	cmd := BuildEndpointCommand("x", "create", &docs.EndpointSpec{
+		Method:       "POST",
+		PathTemplate: "/things/",
+		Params:       []docs.ParamSpec{{Name: "name", Location: docs.ParamBody, Type: "string", Required: true}},
+	}, &Deps{})
+	err := checkRequiredFlags(cmd, []string{"name", "name"})
+	if err == nil || err.Error() != `required flag(s) "name" not set` {
+		t.Errorf("err = %v", err)
+	}
+}

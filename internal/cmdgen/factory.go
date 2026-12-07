@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -428,5 +429,6 @@ func checkRequiredFlags(cmd *cobra.Command, names []string) error {
 		return nil
 	}
 	sort.Strings(missing)
+	missing = slices.Compact(missing) // a spec can list a param twice
 	return fmt.Errorf(`required flag(s) "%s" not set`, strings.Join(missing, `", "`))
 }
