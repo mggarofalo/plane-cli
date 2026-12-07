@@ -185,7 +185,8 @@ func buildURLFromMap(ctx context.Context, client *api.Client, spec *docs.Endpoin
 			return "", fmt.Errorf("required path parameter %q not provided", p.Name)
 		}
 		// Resolve name to UUID if needed
-		resolved, resolveErr := resolveValue(ctx, val, p.Name, workspace, projectID, cfg)
+		// Interpret the param by its meaning on this topic (e.g. resource_id)
+		resolved, resolveErr := resolveValue(ctx, val, cmdgen.ResolutionParam(spec.TopicName, p.Name), workspace, projectID, cfg)
 		if resolveErr != nil {
 			return "", resolveErr
 		}

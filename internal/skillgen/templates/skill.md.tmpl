@@ -35,7 +35,7 @@ plane issue list -w dev -p PROJ --all
 plane label ensure --name "backend" --color "#00FF00" -w dev -p PROJ
 
 # Extract a single field from a response
-plane issue get --work-item-id PROJ-42 --field state_detail.name -w dev -p PROJ
+plane issue get --resource-id PROJ-42 --field state_detail.name -w dev -p PROJ
 ```
 
 ## Gotchas
@@ -54,7 +54,7 @@ Read [references/gotchas.md](references/gotchas.md) before your first call. The 
 Flags that accept UUIDs also accept human-readable names. The CLI resolves names to UUIDs automatically.
 - `--state-id "In Progress"` resolves the state name to its UUID
 - `--label-id backend` resolves the label name to its UUID
-- `--work-item-id PROJ-42` resolves the sequence ID to a UUID
+- `--work-item-id PROJ-42` (and `--resource-id PROJ-42` on issue and epic commands) resolves the sequence ID to a UUID
 
 Disable with `--no-resolve` to pass literal values.
 

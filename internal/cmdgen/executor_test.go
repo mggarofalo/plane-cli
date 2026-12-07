@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1813,5 +1814,126 @@ func TestIsIssueRefParam(t *testing.T) {
 				t.Errorf("IsIssueRefParam(%q) = %v, want %v", tt.param, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestResolutionParam(t *testing.T) {
+	tests := []struct {
+		topic, param, want string
+	}{
+		{"issue", "resource_id", "work_item_id"},
+		{"epic", "resource_id", "work_item_id"},
+		{"cycle", "resource_id", ""},
+		{"module", "resource_id", ""},
+		{"", "resource_id", ""},
+		{"issue", "state_id", "state_id"},
+		{"cycle", "work_item_id", "work_item_id"},
+		{"issue", "name", "name"},
+	}
+	for _, tt := range tests {
+		if got := ResolutionParam(tt.topic, tt.param); got != tt.want {
+			t.Errorf("ResolutionParam(%q, %q) = %q, want %q", tt.topic, tt.param, got, tt.want)
+		}
+	}
+}
+
+// resourceIDSpec builds a GET detail spec whose path parameter is the generic
+// resource_id, as Plane's docs name it on every detail endpoint.
+func resourceIDSpec(topic, segment string) *docs.EndpointSpec {
+	return &docs.EndpointSpec{
+		TopicName:    topic,
+		Method:       "GET",
+		PathTemplate: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/" + segment + "/{resource_id}/",
+		Params: []docs.ParamSpec{
+			{Name: "resource_id", Type: "string", Required: true, Location: docs.ParamPath},
+		},
+	}
+}
+
+func TestBuildURLFromArgs_ResourceIDByTopic(t *testing.T) {
+	uuid := "550e8400-e29b-41d4-a716-446655440000"
+	var lookups int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lookups++
+		if r.URL.Path == "/api/v1/workspaces/test-ws/work-items/FOO-42/" {
+			fmt.Fprintf(w, `{"id": "%s"}`, uuid)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	client := api.NewClient(srv.URL, "test-token", "test-ws", false, nil)
+	strict := true
+	deps := &Deps{
+		NewClient:        func() (*api.Client, error) { return client, nil },
+		RequireWorkspace: func(c *api.Client) error { return nil },
+		IsUUID:           func(s string) bool { return len(s) == 36 && s[8] == '-' },
+		FlagStrict:       &strict,
+	}
+
+	tests := []struct {
+		name, topic, segment, value, wantPath string
+		wantLookups                           int
+	}{
+		{"issue resolves sequence ID", "issue", "work-items", "FOO-42", "/work-items/" + uuid + "/", 1},
+		{"epic resolves sequence ID", "epic", "epics", "FOO-42", "/epics/" + uuid + "/", 1},
+		{"cycle sends value as given", "cycle", "cycles", "Sprint-3", "/cycles/Sprint-3/", 0},
+		{"module sends sequence-like value as given", "module", "modules", "FOO-42", "/modules/FOO-42/", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lookups = 0
+			parsed := &ParsedArgs{Values: map[string]string{"resource-id": tt.value}}
+			got, err := buildURLFromArgs(client, resourceIDSpec(tt.topic, tt.segment), parsed, "proj-uuid", deps)
+			if err != nil {
+				t.Fatalf("unexpected error (strict mode): %v", err)
+			}
+			if !strings.HasSuffix(got, tt.wantPath) {
+				t.Errorf("URL = %q, want suffix %q", got, tt.wantPath)
+			}
+			if lookups != tt.wantLookups {
+				t.Errorf("lookups = %d, want %d", lookups, tt.wantLookups)
+			}
+		})
+	}
+}
+
+func TestResolvePathParam_WarningNamesUserParam(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	strict := true
+	deps := &Deps{
+		NewClient: func() (*api.Client, error) {
+			return api.NewClient(srv.URL, "test-token", "test-ws", false, nil), nil
+		},
+		RequireWorkspace: func(c *api.Client) error { return nil },
+		IsUUID:           func(s string) bool { return len(s) == 36 && s[8] == '-' },
+		FlagStrict:       &strict,
+	}
+
+	_, err := resolvePathParam(context.Background(), "FOO-9999", resourceIDSpec("issue", "work-items"), "resource_id", deps)
+	var resErr *ResolutionError
+	if !errors.As(err, &resErr) {
+		t.Fatalf("expected *ResolutionError, got %T (%v)", err, err)
+	}
+	if !strings.Contains(resErr.Msg, "for resource_id") {
+		t.Errorf("error should name resource_id, got %q", resErr.Msg)
+	}
+}
+
+func TestGenerateHelp_ResourceIDAnnotationByTopic(t *testing.T) {
+	var issueHelp, cycleHelp bytes.Buffer
+	GenerateHelp(&issueHelp, "issue", "get", resourceIDSpec("issue", "work-items"))
+	GenerateHelp(&cycleHelp, "cycle", "get", resourceIDSpec("cycle", "cycles"))
+
+	if !strings.Contains(issueHelp.String(), "(accepts UUID or sequence ID, e.g. PROJ-42)") {
+		t.Errorf("issue get help should advertise sequence IDs:\n%s", issueHelp.String())
+	}
+	if strings.Contains(cycleHelp.String(), "accepts") {
+		t.Errorf("cycle get help should carry no resolution annotation:\n%s", cycleHelp.String())
 	}
 }

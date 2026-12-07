@@ -198,7 +198,7 @@ func buildTopicData(profile string, topic *docs.Topic) TopicData {
 			ad.HasSpec = true
 			ad.Method = cached.Spec.Method
 			ad.Path = cached.Spec.PathTemplate
-			ad.Params = filterAndSortParams(cached.Spec.Params)
+			ad.Params = filterAndSortParams(cached.Spec.TopicName, cached.Spec.Params)
 		}
 
 		td.Actions = append(td.Actions, ad)
@@ -208,8 +208,9 @@ func buildTopicData(profile string, topic *docs.Topic) TopicData {
 }
 
 // filterAndSortParams excludes hidden params, converts HTML params, and sorts
-// required-first then alphabetical.
-func filterAndSortParams(params []docs.ParamSpec) []ParamData {
+// required-first then alphabetical. topic decides what generic params such
+// as resource_id accept (see cmdgen.ResolutionParam).
+func filterAndSortParams(topic string, params []docs.ParamSpec) []ParamData {
 	var result []ParamData
 	seen := make(map[string]bool)
 
@@ -229,12 +230,13 @@ func filterAndSortParams(params []docs.ParamSpec) []ParamData {
 		}
 		seen[flagName] = true
 
+		resolveAs := cmdgen.ResolutionParam(topic, p.Name)
 		pd := ParamData{
 			FlagName:    flagName,
 			Type:        normalizeType(p.Type),
 			Required:    p.Required,
-			Resolvable:  cmdgen.IsResolvableParam(p.Name),
-			IssueRef:    cmdgen.IsIssueRefParam(p.Name),
+			Resolvable:  cmdgen.IsResolvableParam(resolveAs),
+			IssueRef:    cmdgen.IsIssueRefParam(resolveAs),
 			IsGenericPK: p.Name == "pk",
 			Enum:        p.Enum,
 		}

@@ -170,3 +170,26 @@ func TestIsIssueRefParam_DelegatesToCmdgen(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildURLFromMap_GenericResourceIDNotResolved(t *testing.T) {
+	// On a non-work-item topic resource_id is an opaque key: the value must
+	// reach the path as given, without building a client for a lookup.
+	spec := &docs.EndpointSpec{
+		TopicName:    "cycle",
+		Method:       "GET",
+		PathTemplate: "/api/v1/workspaces/{workspace_slug}/projects/{project_id}/cycles/{resource_id}/",
+		Params: []docs.ParamSpec{
+			{Name: "resource_id", Type: "string", Required: true, Location: docs.ParamPath},
+		},
+	}
+	client := api.NewClient("http://plane.invalid", "test-token", "test-ws", false, nil)
+
+	got, err := buildURLFromMap(context.Background(), client, spec, map[string]any{"resource_id": "Sprint-3"}, "proj-uuid", "test-ws", &Config{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := "http://plane.invalid/api/v1/workspaces/test-ws/projects/proj-uuid/cycles/Sprint-3/"
+	if got != want {
+		t.Errorf("URL = %q, want %q", got, want)
+	}
+}

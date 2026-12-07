@@ -31,10 +31,11 @@ Supported resource types
 
 Sequence IDs
 ------------
-Flags that accept work-item references (--work-item-id, --parent, --issues)
-also accept Plane sequence IDs in IDENTIFIER-N format:
+Flags that accept work-item references (--work-item-id, --parent, --issues,
+and --resource-id on issue and epic commands) also accept Plane sequence IDs
+in IDENTIFIER-N format:
 
-  plane issue get -p PROJ --work-item-id PROJ-42
+  plane issue get -p PROJ --resource-id PROJ-42
 
 The CLI resolves PROJ-42 to the full UUID via the work-items API.
 

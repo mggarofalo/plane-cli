@@ -148,11 +148,12 @@ func BuildEndpointCommand(topicName, cmdName string, spec *docs.EndpointSpec, de
 		}
 
 		// Append resolution hint to the flag description
-		hint := paramResolutionHint(p.Name)
-		if IsResolvableParam(p.Name) {
+		resolveAs := ResolutionParam(spec.TopicName, p.Name)
+		hint := paramResolutionHint(resolveAs)
+		if IsResolvableParam(resolveAs) {
 			hasNameResolvable = true
 		}
-		if IsIssueRefParam(p.Name) {
+		if IsIssueRefParam(resolveAs) {
 			hasIssueRef = true
 		}
 

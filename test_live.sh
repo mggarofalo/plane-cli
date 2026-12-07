@@ -621,6 +621,15 @@ if [ -n "$SEQ_ID" ] && [ "$SEQ_ID" != "null" ]; then
     else
         fail "issue get-by-sequence-id" "exit $RUN_RC: $(echo "$RUN_STDERR" | head -2)"
     fi
+
+    # Plane's docs name the detail path param resource_id; on the issue
+    # topic it must accept a sequence ID and resolve it to the work item.
+    run plane issue get -p "$PROJECT" --resource-id "$FULL_ID" --strict --output json
+    if [ "$RUN_RC" -eq 0 ] && [ "$(echo "$RUN_STDOUT" | jq -r '.id' 2>/dev/null)" = "$SEQ_ISSUE_ID" ]; then
+        pass "issue get --resource-id <sequence ID> returns the work item"
+    else
+        fail "issue get --resource-id <sequence ID>" "exit $RUN_RC: $(echo "$RUN_STDERR" | head -2)"
+    fi
 else
     skip "issue get-by-sequence-id" "no sequence_id in create response"
 fi
