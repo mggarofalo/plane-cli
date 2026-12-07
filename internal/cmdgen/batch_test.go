@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -636,5 +637,102 @@ func TestBatchMode_ExecuteSpecDispatch(t *testing.T) {
 
 	if atomic.LoadInt32(&requestCount) != 1 {
 		t.Errorf("expected 1 request via batch dispatch, got %d", requestCount)
+	}
+}
+
+// requiredNameSpec is a create spec whose name param is required, like the
+// cached Create Label spec.
+func requiredNameSpec(spec *docs.EndpointSpec) *docs.EndpointSpec {
+	spec.Params = []docs.ParamSpec{{Name: "name", Location: docs.ParamBody, Type: "string", Required: true}}
+	return spec
+}
+
+func TestBuildEndpointCommand_BatchSkipsRequiredFlags(t *testing.T) {
+	var requests int32
+	var mu sync.Mutex
+	var bodies []string
+	srv, deps, spec := setupBatchTest(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(w, `{"id":"x"}`)
+	})
+	defer srv.Close()
+
+	t.Run("batch without the required flag runs", func(t *testing.T) {
+		atomic.StoreInt32(&requests, 0)
+		cmd := BuildEndpointCommand("label", "create", requiredNameSpec(spec), deps)
+		cmd.SetArgs([]string{})
+		withStdin("{\"name\":\"a\"}\n", func() {
+			captureStdout(func() {
+				if err := cmd.Execute(); err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			})
+		})
+		if got := atomic.LoadInt32(&requests); got != 1 {
+			t.Errorf("requests = %d, want 1", got)
+		}
+	})
+
+	t.Run("batch ignores a placeholder required flag", func(t *testing.T) {
+		atomic.StoreInt32(&requests, 0)
+		mu.Lock()
+		bodies = nil
+		mu.Unlock()
+		cmd := BuildEndpointCommand("label", "create", requiredNameSpec(spec), deps)
+		cmd.SetArgs([]string{"--name", "unused"})
+		withStdin("{\"name\":\"a\"}\n{\"name\":\"b\"}\n", func() {
+			captureStdout(func() {
+				if err := cmd.Execute(); err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			})
+		})
+		if got := atomic.LoadInt32(&requests); got != 2 {
+			t.Errorf("requests = %d, want 2", got)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, b := range bodies {
+			if strings.Contains(b, "unused") {
+				t.Errorf("placeholder flag value was sent: %s", b)
+			}
+		}
+	})
+
+	t.Run("without batch the flag is still required", func(t *testing.T) {
+		atomic.StoreInt32(&requests, 0)
+		noBatch := false
+		d := *deps
+		d.FlagBatch = &noBatch
+		cmd := BuildEndpointCommand("label", "create", requiredNameSpec(spec), &d)
+		cmd.SetArgs([]string{})
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		err := cmd.Execute()
+		if err == nil || err.Error() != `required flag(s) "name" not set` {
+			t.Fatalf("err = %v, want cobra's required-flag error", err)
+		}
+		if got := atomic.LoadInt32(&requests); got != 0 {
+			t.Errorf("requests = %d, want 0", got)
+		}
+	})
+}
+
+func TestCheckRequiredFlags_SortedNames(t *testing.T) {
+	cmd := BuildEndpointCommand("x", "create", &docs.EndpointSpec{
+		Method:       "POST",
+		PathTemplate: "/things/",
+		Params: []docs.ParamSpec{
+			{Name: "zeta", Location: docs.ParamBody, Type: "string", Required: true},
+			{Name: "alpha", Location: docs.ParamBody, Type: "string", Required: true},
+		},
+	}, &Deps{})
+	err := checkRequiredFlags(cmd, []string{"zeta", "alpha"})
+	if err == nil || err.Error() != `required flag(s) "alpha", "zeta" not set` {
+		t.Errorf("err = %v", err)
 	}
 }

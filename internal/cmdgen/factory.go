@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 
@@ -106,11 +107,20 @@ func addStringSliceFlag(cmd *cobra.Command, name string, defVal []string, desc s
 
 // BuildEndpointCommand creates a fully-flagged command from a cached spec (Mode A).
 func BuildEndpointCommand(topicName, cmdName string, spec *docs.EndpointSpec, deps *Deps) *cobra.Command {
+	// Required flags are checked here rather than with cobra's
+	// MarkFlagRequired: cobra validates those before RunE, where --batch
+	// (whose JSON lines supply the fields) is not yet visible.
+	var requiredFlags []string
 	cmd := &cobra.Command{
 		Use:   cmdName,
 		Short: spec.EntryTitle,
 		Long:  fmt.Sprintf("%s\n\nAPI: %s %s\nDocs: %s", spec.EntryTitle, spec.Method, spec.PathTemplate, spec.SourceURL),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if !isBatch(deps) {
+				if err := checkRequiredFlags(cmd, requiredFlags); err != nil {
+					return err
+				}
+			}
 			return ExecuteSpec(cmd.Context(), cmd, spec, deps)
 		},
 	}
@@ -187,7 +197,7 @@ func BuildEndpointCommand(topicName, cmdName string, spec *docs.EndpointSpec, de
 		}
 
 		if p.Required {
-			cmd.MarkFlagRequired(flagName)
+			requiredFlags = append(requiredFlags, flagName)
 		}
 	}
 
@@ -403,4 +413,20 @@ var OverriddenTopics = map[string]bool{
 // FilteredTopicName returns true if a topic should get dynamic commands.
 func FilteredTopicName(name string) bool {
 	return !OverriddenTopics[strings.ToLower(name)]
+}
+
+// checkRequiredFlags returns cobra's own "required flag(s) ... not set" error
+// when any of the named flags was not given on the command line.
+func checkRequiredFlags(cmd *cobra.Command, names []string) error {
+	var missing []string
+	for _, name := range names {
+		if f := cmd.Flags().Lookup(name); f != nil && !f.Changed {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	sort.Strings(missing)
+	return fmt.Errorf(`required flag(s) "%s" not set`, strings.Join(missing, `", "`))
 }
