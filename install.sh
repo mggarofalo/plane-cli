@@ -217,6 +217,7 @@ configure_mcp() {
 
     if [ ! -f "$SETTINGS_FILE" ]; then
         # Create new settings file
+        MCP_CONFIGURED=true
         cat > "$SETTINGS_FILE" <<'MCPEOF'
 {
   "mcpServers": {
@@ -234,7 +235,8 @@ MCPEOF
         return
     fi
 
-    # File exists — merge the plane MCP server entry
+    # File exists — merge the plane MCP server entry. A file that is not a
+    # JSON object is never rewritten: the user's other settings would be lost.
     # Try python3/python first (most reliable for JSON manipulation)
     if command -v python3 > /dev/null 2>&1; then
         PYTHON_CMD="python3"
@@ -245,18 +247,22 @@ MCPEOF
     fi
 
     if [ -n "$PYTHON_CMD" ]; then
-        $PYTHON_CMD - "$SETTINGS_FILE" <<'PYEOF'
+        if $PYTHON_CMD - "$SETTINGS_FILE" <<'PYEOF'
 import json
 import sys
 
 settings_file = sys.argv[1]
-try:
-    with open(settings_file, "r") as f:
-        settings = json.load(f)
-except (json.JSONDecodeError, ValueError):
-    settings = {}
+with open(settings_file, "r") as f:
+    text = f.read()
 
-if not isinstance(settings, dict):
+if text.strip():
+    try:
+        settings = json.loads(text)
+    except ValueError:
+        sys.exit(3)
+    if not isinstance(settings, dict):
+        sys.exit(3)
+else:
     settings = {}
 
 if "mcpServers" not in settings or not isinstance(settings["mcpServers"], dict):
@@ -271,20 +277,70 @@ with open(settings_file, "w") as f:
     json.dump(settings, f, indent=2)
     f.write("\n")
 PYEOF
-        info "Merged Plane MCP configuration into ${SETTINGS_FILE}."
+        then
+            MCP_CONFIGURED=true
+            info "Merged Plane MCP configuration into ${SETTINGS_FILE}."
+        elif [ $? -eq 3 ]; then
+            unreadable_settings
+        else
+            info "WARNING: Could not update ${SETTINGS_FILE}."
+            manual_mcp_snippet
+        fi
     elif command -v jq > /dev/null 2>&1; then
-        # Fall back to jq
+        # Fall back to jq. An empty file holds no settings, so start from {}.
+        # A file that cannot be read is never treated as empty.
+        if [ ! -r "$SETTINGS_FILE" ]; then
+            info "WARNING: Could not read ${SETTINGS_FILE}."
+            manual_mcp_snippet
+            return
+        fi
+        JQ_MERGE='.mcpServers.plane = {"command": "plane", "args": ["mcp", "--quiet"]}'
+        # grep exits 1 only when the file is blank; 2 is an error, not "empty".
+        BLANK_CHECK=0
+        grep -q '[^[:space:]]' "$SETTINGS_FILE" || BLANK_CHECK=$?
+        if [ "$BLANK_CHECK" -gt 1 ]; then
+            info "WARNING: Could not read ${SETTINGS_FILE}."
+            manual_mcp_snippet
+            return
+        fi
         TMP_SETTINGS="$(mktemp)"
-        jq '.mcpServers.plane = {"command": "plane", "args": ["mcp", "--quiet"]}' "$SETTINGS_FILE" > "$TMP_SETTINGS"
+        if [ "$BLANK_CHECK" -eq 1 ]; then
+            jq -n "{} | ${JQ_MERGE}" > "$TMP_SETTINGS"
+        elif jq -es 'length == 1 and (.[0] | type == "object")' "$SETTINGS_FILE" > /dev/null 2>&1; then
+            if ! jq "$JQ_MERGE" "$SETTINGS_FILE" > "$TMP_SETTINGS"; then
+                rm -f "$TMP_SETTINGS"
+                info "WARNING: Could not update ${SETTINGS_FILE}."
+                manual_mcp_snippet
+                return
+            fi
+        else
+            rm -f "$TMP_SETTINGS"
+            unreadable_settings
+            return
+        fi
         mv "$TMP_SETTINGS" "$SETTINGS_FILE"
+        MCP_CONFIGURED=true
         info "Merged Plane MCP configuration into ${SETTINGS_FILE}."
     else
         info "WARNING: Neither python nor jq found. Cannot merge MCP config."
-        info "Please manually add the following to ${SETTINGS_FILE}:"
-        info '  "mcpServers": { "plane": { "command": "plane", "args": ["mcp", "--quiet"] } }'
+        manual_mcp_snippet
     fi
 }
 
+# Print the entry the user has to add to settings.json by hand.
+manual_mcp_snippet() {
+    info "Please manually add the following to ${SETTINGS_FILE}:"
+    info '  "mcpServers": { "plane": { "command": "plane", "args": ["mcp", "--quiet"] } }'
+}
+
+# The settings file exists but is not a JSON object: leave it untouched.
+unreadable_settings() {
+    info "WARNING: ${SETTINGS_FILE} is not a valid JSON object; leaving it unchanged."
+    info "Fix the file, then add the Plane MCP server to it."
+    manual_mcp_snippet
+}
+
+MCP_CONFIGURED=false
 if [ "$WITH_MCP" = "true" ]; then
     configure_mcp
 fi
@@ -311,8 +367,10 @@ fi
 
 info ""
 info "plane-cli ${VERSION} installed successfully!"
-if [ "$WITH_MCP" = "true" ]; then
+if [ "$MCP_CONFIGURED" = "true" ]; then
     info "MCP server configured. Restart Claude Code to activate."
+elif [ "$WITH_MCP" = "true" ]; then
+    info "MCP server NOT configured; see the warning above."
 fi
 info ""
 info "Get started:"

@@ -29,6 +29,7 @@ function Install-PlaneCli {
 $ErrorActionPreference = 'Stop'
 
 $WithMcp = $env:PLANE_WITH_MCP -eq '1'
+$McpConfigured = $false
 $InstallDir = $env:PLANE_INSTALL_DIR
 
 $Repo = 'mggarofalo/plane-cli'
@@ -171,36 +172,53 @@ try {
             args    = @('mcp', '--quiet')
         }
 
-        if (Test-Path $SettingsFile) {
-            # Read and merge
-            try {
-                $Settings = Get-Content $SettingsFile -Raw | ConvertFrom-Json
-            } catch {
-                Write-Info "WARNING: Could not parse existing settings.json, creating fresh."
-                $Settings = $null
-            }
+        $ManualSnippet = '  "mcpServers": { "plane": { "command": "plane", "args": ["mcp", "--quiet"] } }'
 
-            if (-not $Settings) {
+        if (Test-Path $SettingsFile) {
+            # Read and merge. A file that is not a JSON object is never
+            # rewritten: the user's other settings would be lost.
+            $Raw = [System.IO.File]::ReadAllText($SettingsFile)
+            $Settings = $null
+            $Readable = $true
+            if ($Raw -and $Raw.Trim()) {
+                try {
+                    $Settings = $Raw | ConvertFrom-Json
+                } catch {
+                    $Readable = $false
+                }
+                if (-not ($Settings -is [System.Management.Automation.PSCustomObject])) {
+                    $Readable = $false
+                }
+            } else {
+                # Empty file: no settings to keep
                 $Settings = [PSCustomObject]@{}
             }
 
-            # Ensure mcpServers property exists
-            if (-not ($Settings.PSObject.Properties.Name -contains 'mcpServers')) {
-                $Settings | Add-Member -NotePropertyName 'mcpServers' -NotePropertyValue ([PSCustomObject]@{})
-            }
-
-            # Add or update the plane server
-            $McpServers = $Settings.mcpServers
-            if ($McpServers.PSObject.Properties.Name -contains 'plane') {
-                $McpServers.plane = [PSCustomObject]$PlaneServer
+            if (-not $Readable) {
+                Write-Info "WARNING: $SettingsFile is not a valid JSON object; leaving it unchanged."
+                Write-Info 'Fix the file, then add the Plane MCP server to it.'
+                Write-Info "Please manually add the following to ${SettingsFile}:"
+                Write-Info $ManualSnippet
             } else {
-                $McpServers | Add-Member -NotePropertyName 'plane' -NotePropertyValue ([PSCustomObject]$PlaneServer)
-            }
+                # Ensure mcpServers is an object (missing, null or another type is replaced)
+                if (-not ($Settings.mcpServers -is [System.Management.Automation.PSCustomObject])) {
+                    $Settings | Add-Member -NotePropertyName 'mcpServers' -NotePropertyValue ([PSCustomObject]@{}) -Force
+                }
 
-            # Write UTF-8 without BOM (PS 5.x's -Encoding UTF8 emits a BOM which breaks JSON parsers)
-            $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-            [System.IO.File]::WriteAllText($SettingsFile, (($Settings | ConvertTo-Json -Depth 10) + "`n"), $Utf8NoBom)
-            Write-Info "Merged Plane MCP configuration into $SettingsFile."
+                # Add or update the plane server
+                $McpServers = $Settings.mcpServers
+                if ($McpServers.PSObject.Properties.Name -contains 'plane') {
+                    $McpServers.plane = [PSCustomObject]$PlaneServer
+                } else {
+                    $McpServers | Add-Member -NotePropertyName 'plane' -NotePropertyValue ([PSCustomObject]$PlaneServer)
+                }
+
+                # Write UTF-8 without BOM (PS 5.x's -Encoding UTF8 emits a BOM which breaks JSON parsers)
+                $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+                [System.IO.File]::WriteAllText($SettingsFile, (($Settings | ConvertTo-Json -Depth 10) + "`n"), $Utf8NoBom)
+                $McpConfigured = $true
+                Write-Info "Merged Plane MCP configuration into $SettingsFile."
+            }
         } else {
             # Create new file
             $Settings = [PSCustomObject]@{
@@ -211,6 +229,7 @@ try {
             # Write UTF-8 without BOM (PS 5.x's -Encoding UTF8 emits a BOM which breaks JSON parsers)
             $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
             [System.IO.File]::WriteAllText($SettingsFile, (($Settings | ConvertTo-Json -Depth 10) + "`n"), $Utf8NoBom)
+            $McpConfigured = $true
             Write-Info "Created $SettingsFile with Plane MCP configuration."
         }
     }
@@ -225,8 +244,15 @@ try {
         $ErrorActionPreference = 'SilentlyContinue'
 
         Write-Info 'Initializing API spec cache...'
-        & plane docs update-specs *>$null
-        if ($LASTEXITCODE -ne 0) {
+        # try/catch: a binary that cannot start at all throws instead of
+        # setting $LASTEXITCODE; the install must still finish.
+        try {
+            & plane docs update-specs *>$null
+            $SpecsOk = ($LASTEXITCODE -eq 0)
+        } catch {
+            $SpecsOk = $false
+        }
+        if (-not $SpecsOk) {
             Write-Info 'Spec cache initialization skipped (authentication may be required).'
         }
 
@@ -234,8 +260,13 @@ try {
         $SkillDir = Join-Path $HOME '.claude' 'skills' 'plane'
         Write-Info "Generating Claude Code skill in $SkillDir..."
         New-Item -ItemType Directory -Path $SkillDir -Force | Out-Null
-        & plane skills generate --output $SkillDir *>$null
-        if ($LASTEXITCODE -ne 0) {
+        try {
+            & plane skills generate --output $SkillDir *>$null
+            $SkillsOk = ($LASTEXITCODE -eq 0)
+        } catch {
+            $SkillsOk = $false
+        }
+        if (-not $SkillsOk) {
             Write-Info 'Skill generation skipped.'
         }
 
@@ -248,8 +279,10 @@ try {
 
     Write-Info ''
     Write-Info "plane-cli $Version installed successfully!"
-    if ($WithMcp) {
+    if ($McpConfigured) {
         Write-Info 'MCP server configured. Restart Claude Code to activate.'
+    } elseif ($WithMcp) {
+        Write-Info 'MCP server NOT configured; see the warning above.'
     }
     Write-Info ''
     Write-Info 'Get started:'
