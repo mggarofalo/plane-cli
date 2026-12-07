@@ -534,12 +534,19 @@ func ensureGetExisting(ctx context.Context, client *api.Client, listSpec *docs.E
 // buildEnsureURL constructs a URL from a spec's path template, substituting
 // workspace and project IDs.
 func buildEnsureURL(client *api.Client, spec *docs.EndpointSpec, projectID string) (string, error) {
-	path := spec.PathTemplate
-	path = strings.ReplaceAll(path, "{workspace_slug}", client.Workspace)
+	return client.BaseURL + substituteScope(spec.PathTemplate, client.Workspace, projectID), nil
+}
+
+// substituteScope fills the workspace and project placeholders of a path
+// template. Plane names the workspace param {workspace_slug} on most paths
+// and {slug} on some.
+func substituteScope(path, workspace, projectID string) string {
+	path = strings.ReplaceAll(path, "{workspace_slug}", workspace)
+	path = strings.ReplaceAll(path, "{slug}", workspace)
 	if projectID != "" {
 		path = strings.ReplaceAll(path, "{project_id}", projectID)
 	}
-	return client.BaseURL + path, nil
+	return path
 }
 
 // buildEnsureListURL constructs the list URL for the ensure command.
@@ -550,11 +557,7 @@ func buildEnsureListURL(client *api.Client, listSpec *docs.EndpointSpec, project
 // buildEnsureUpdateURL constructs the update URL, substituting the resource ID
 // into the path template.
 func buildEnsureUpdateURL(client *api.Client, updateSpec *docs.EndpointSpec, resourceID, projectID string) (string, error) {
-	path := updateSpec.PathTemplate
-	path = strings.ReplaceAll(path, "{workspace_slug}", client.Workspace)
-	if projectID != "" {
-		path = strings.ReplaceAll(path, "{project_id}", projectID)
-	}
+	path := substituteScope(updateSpec.PathTemplate, client.Workspace, projectID)
 
 	// Replace any remaining path param placeholders with the resource ID.
 	// Update specs typically have one path param beyond workspace/project (e.g., {work_item_id}, {state_id}).

@@ -1015,3 +1015,18 @@ func TestIsDetailPathOf(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildEnsureURLs_SlugPlaceholder(t *testing.T) {
+	client := api.NewClient("http://plane.test", "tok", "dev", false, nil)
+	create := pathSpec("POST", "Create Thing", "/api/v1/workspaces/{slug}/things/").Spec
+	update := pathSpec("PATCH", "Update Thing", "/api/v1/workspaces/{slug}/things/{resource_id}/").Spec
+
+	got, _ := buildEnsureURL(client, &create, "")
+	if want := "http://plane.test/api/v1/workspaces/dev/things/"; got != want {
+		t.Errorf("create URL = %q, want %q", got, want)
+	}
+	got, _ = buildEnsureUpdateURL(client, &update, "abc", "")
+	if want := "http://plane.test/api/v1/workspaces/dev/things/abc/"; got != want {
+		t.Errorf("update URL = %q, want %q", got, want)
+	}
+}
