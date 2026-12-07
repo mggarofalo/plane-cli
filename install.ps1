@@ -171,36 +171,52 @@ try {
             args    = @('mcp', '--quiet')
         }
 
-        if (Test-Path $SettingsFile) {
-            # Read and merge
-            try {
-                $Settings = Get-Content $SettingsFile -Raw | ConvertFrom-Json
-            } catch {
-                Write-Info "WARNING: Could not parse existing settings.json, creating fresh."
-                $Settings = $null
-            }
+        $ManualSnippet = '  "mcpServers": { "plane": { "command": "plane", "args": ["mcp", "--quiet"] } }'
 
-            if (-not $Settings) {
+        if (Test-Path $SettingsFile) {
+            # Read and merge. A file that is not a JSON object is never
+            # rewritten: the user's other settings would be lost.
+            $Raw = Get-Content $SettingsFile -Raw
+            $Settings = $null
+            $Readable = $true
+            if ($Raw -and $Raw.Trim()) {
+                try {
+                    $Settings = $Raw | ConvertFrom-Json
+                } catch {
+                    $Readable = $false
+                }
+                if (-not ($Settings -is [System.Management.Automation.PSCustomObject])) {
+                    $Readable = $false
+                }
+            } else {
+                # Empty file: no settings to keep
                 $Settings = [PSCustomObject]@{}
             }
 
-            # Ensure mcpServers property exists
-            if (-not ($Settings.PSObject.Properties.Name -contains 'mcpServers')) {
-                $Settings | Add-Member -NotePropertyName 'mcpServers' -NotePropertyValue ([PSCustomObject]@{})
-            }
-
-            # Add or update the plane server
-            $McpServers = $Settings.mcpServers
-            if ($McpServers.PSObject.Properties.Name -contains 'plane') {
-                $McpServers.plane = [PSCustomObject]$PlaneServer
+            if (-not $Readable) {
+                Write-Info "WARNING: $SettingsFile is not a valid JSON object; leaving it unchanged."
+                Write-Info 'Fix the file, then add the Plane MCP server to it.'
+                Write-Info "Please manually add the following to ${SettingsFile}:"
+                Write-Info $ManualSnippet
             } else {
-                $McpServers | Add-Member -NotePropertyName 'plane' -NotePropertyValue ([PSCustomObject]$PlaneServer)
-            }
+                # Ensure mcpServers property exists
+                if (-not ($Settings.PSObject.Properties.Name -contains 'mcpServers')) {
+                    $Settings | Add-Member -NotePropertyName 'mcpServers' -NotePropertyValue ([PSCustomObject]@{})
+                }
 
-            # Write UTF-8 without BOM (PS 5.x's -Encoding UTF8 emits a BOM which breaks JSON parsers)
-            $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-            [System.IO.File]::WriteAllText($SettingsFile, (($Settings | ConvertTo-Json -Depth 10) + "`n"), $Utf8NoBom)
-            Write-Info "Merged Plane MCP configuration into $SettingsFile."
+                # Add or update the plane server
+                $McpServers = $Settings.mcpServers
+                if ($McpServers.PSObject.Properties.Name -contains 'plane') {
+                    $McpServers.plane = [PSCustomObject]$PlaneServer
+                } else {
+                    $McpServers | Add-Member -NotePropertyName 'plane' -NotePropertyValue ([PSCustomObject]$PlaneServer)
+                }
+
+                # Write UTF-8 without BOM (PS 5.x's -Encoding UTF8 emits a BOM which breaks JSON parsers)
+                $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+                [System.IO.File]::WriteAllText($SettingsFile, (($Settings | ConvertTo-Json -Depth 10) + "`n"), $Utf8NoBom)
+                Write-Info "Merged Plane MCP configuration into $SettingsFile."
+            }
         } else {
             # Create new file
             $Settings = [PSCustomObject]@{

@@ -151,6 +151,79 @@ jobs:
           grep -q '"customKey"' "$TEST_HOME/.claude/settings.json" || { echo "FAIL: customKey clobbered"; exit 1; }
           echo "PASS: --with-mcp merges existing settings"
 
+      - name: "Test: --with-mcp keeps an unparseable settings.json (python)"
+        run: |
+          TEST_HOME="$(mktemp -d)"
+          INSTALL_PREFIX="$(mktemp -d)/bin"
+
+          mkdir -p "$TEST_HOME/.claude"
+          printf '{"permissions": {"allow": ["Bash(ls)"]},\n' > "$TEST_HOME/.claude/settings.json"
+          cp "$TEST_HOME/.claude/settings.json" "$TEST_HOME/original.json"
+
+          output=$(HOME="$TEST_HOME" sh install.sh --prefix "$INSTALL_PREFIX" --with-mcp 2>&1)
+          echo "$output"
+
+          cmp -s "$TEST_HOME/original.json" "$TEST_HOME/.claude/settings.json" || { echo "FAIL: unparseable settings.json was rewritten"; exit 1; }
+          echo "$output" | grep -q "not a valid JSON object; leaving it unchanged" || { echo "FAIL: no warning"; exit 1; }
+          echo "$output" | grep -q '"mcpServers": { "plane"' || { echo "FAIL: no manual snippet"; exit 1; }
+          test -x "$INSTALL_PREFIX/plane" || { echo "FAIL: binary not installed"; exit 1; }
+          echo "PASS: unparseable settings.json kept (python)"
+
+      - name: "Test: --with-mcp keeps an unparseable settings.json (jq only)"
+        run: |
+          TEST_HOME="$(mktemp -d)"
+          INSTALL_PREFIX="$(mktemp -d)/bin"
+          command -v jq > /dev/null || { echo "FAIL: jq not on runner"; exit 1; }
+
+          # PATH with every command except python, so the installer falls back to jq
+          FAKEBIN="$(mktemp -d)"
+          OLD_IFS="$IFS"; IFS=:
+          for d in $PATH; do
+            for f in "$d"/*; do
+              n=$(basename "$f")
+              case "$n" in python*) continue ;; esac
+              if [ -x "$f" ] && [ ! -e "$FAKEBIN/$n" ]; then ln -s "$f" "$FAKEBIN/$n"; fi
+            done
+          done
+          IFS="$OLD_IFS"
+
+          mkdir -p "$TEST_HOME/.claude"
+          printf '{"permissions": {"allow": ["Bash(ls)"]},\n' > "$TEST_HOME/.claude/settings.json"
+          cp "$TEST_HOME/.claude/settings.json" "$TEST_HOME/original.json"
+
+          output=$(HOME="$TEST_HOME" PATH="$FAKEBIN" sh install.sh --prefix "$INSTALL_PREFIX" --with-mcp 2>&1)
+          echo "$output"
+
+          cmp -s "$TEST_HOME/original.json" "$TEST_HOME/.claude/settings.json" || { echo "FAIL: unparseable settings.json was rewritten"; exit 1; }
+          echo "$output" | grep -q "not a valid JSON object; leaving it unchanged" || { echo "FAIL: no warning"; exit 1; }
+          echo "PASS: unparseable settings.json kept (jq)"
+
+      - name: "Test: --with-mcp keeps a non-object settings.json"
+        run: |
+          TEST_HOME="$(mktemp -d)"
+          INSTALL_PREFIX="$(mktemp -d)/bin"
+
+          mkdir -p "$TEST_HOME/.claude"
+          printf '[]\n' > "$TEST_HOME/.claude/settings.json"
+
+          HOME="$TEST_HOME" sh install.sh --prefix "$INSTALL_PREFIX" --with-mcp
+
+          [ "$(cat "$TEST_HOME/.claude/settings.json")" = "[]" ] || { echo "FAIL: non-object settings.json was rewritten"; exit 1; }
+          echo "PASS: non-object settings.json kept"
+
+      - name: "Test: --with-mcp fills an empty settings.json"
+        run: |
+          TEST_HOME="$(mktemp -d)"
+          INSTALL_PREFIX="$(mktemp -d)/bin"
+
+          mkdir -p "$TEST_HOME/.claude"
+          : > "$TEST_HOME/.claude/settings.json"
+
+          HOME="$TEST_HOME" sh install.sh --prefix "$INSTALL_PREFIX" --with-mcp
+
+          grep -q '"plane"' "$TEST_HOME/.claude/settings.json" || { echo "FAIL: plane server not added to empty file"; exit 1; }
+          echo "PASS: empty settings.json filled"
+
       - name: "Test: checksum tamper detection"
         run: |
           TEST_HOME="$(mktemp -d)"
@@ -314,6 +387,51 @@ jobs:
             }
             Write-Host "PASS: --with-mcp merges existing settings"
           } finally {
+            if ($HadSettings) {
+              Copy-Item "$SettingsFile.bak" $SettingsFile -Force
+              Remove-Item "$SettingsFile.bak"
+            } elseif (Test-Path $SettingsFile) {
+              Remove-Item $SettingsFile
+            }
+          }
+
+      - name: "Test: -WithMcp keeps an unparseable settings.json"
+        shell: pwsh
+        run: |
+          $ClaudeDir = Join-Path $HOME ".claude"
+          $SettingsFile = Join-Path $ClaudeDir "settings.json"
+          $InstallDir = Join-Path $env:TEMP "plane-test-corrupt-install"
+
+          # Backup any real settings
+          $HadSettings = Test-Path $SettingsFile
+          if ($HadSettings) { Copy-Item $SettingsFile "$SettingsFile.bak" }
+          if (-not (Test-Path $ClaudeDir)) { New-Item -ItemType Directory $ClaudeDir -Force | Out-Null }
+
+          try {
+            # Truncated JSON: unparseable by every ConvertFrom-Json version
+            $Corrupt = '{"permissions": {"allow": ["Bash(ls)"'
+            [System.IO.File]::WriteAllText($SettingsFile, $Corrupt)
+
+            $env:PLANE_WITH_MCP = '1'
+            & .\install.ps1 -InstallDir $InstallDir
+            $InstallerExitCode = $LASTEXITCODE
+
+            $Content = [System.IO.File]::ReadAllText($SettingsFile)
+            if ($Content -ne $Corrupt) {
+              Write-Error "FAIL: unparseable settings.json was rewritten: $Content"
+              exit 1
+            }
+            if ($InstallerExitCode -and $InstallerExitCode -ne 0) {
+              Write-Error "FAIL: installer exited $InstallerExitCode"
+              exit 1
+            }
+            if (-not (Test-Path (Join-Path $InstallDir "plane.exe"))) {
+              Write-Error "FAIL: binary not installed"
+              exit 1
+            }
+            Write-Host "PASS: unparseable settings.json kept"
+          } finally {
+            Remove-Item Env:PLANE_WITH_MCP -ErrorAction SilentlyContinue
             if ($HadSettings) {
               Copy-Item "$SettingsFile.bak" $SettingsFile -Force
               Remove-Item "$SettingsFile.bak"
