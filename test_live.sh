@@ -384,6 +384,26 @@ else
     fail "module create returned id" "id was empty or null"
 fi
 
+# ensure must pick Create Module / List Modules, not Add Work Items /
+# List Archived Modules (which sort first in the spec cache).
+ENSURE_MODULE_NAME="test-ensure-module-$(date +%s)"
+run plane module ensure -p "$PROJECT" --name "$ENSURE_MODULE_NAME" --output json
+assert_rc "module ensure (create) exits 0" 0 "$RUN_RC"
+ENSURE_MODULE_ID=$(echo "$RUN_STDOUT" | jq -r '.id' 2>/dev/null)
+if [ -n "$ENSURE_MODULE_ID" ] && [ "$ENSURE_MODULE_ID" != "null" ]; then
+    run plane module ensure -p "$PROJECT" --name "$ENSURE_MODULE_NAME" --description "updated by ensure" --output json
+    assert_rc "module ensure (update) exits 0" 0 "$RUN_RC"
+    if [ "$(echo "$RUN_STDOUT" | jq -r '.id' 2>/dev/null)" = "$ENSURE_MODULE_ID" ]; then
+        pass "module ensure updated the same module"
+    else
+        fail "module ensure (update)" "expected id $ENSURE_MODULE_ID"
+    fi
+    run plane module delete -p "$PROJECT" --resource-id "$ENSURE_MODULE_ID"
+    assert_rc "module delete (ensure cleanup) exits 0" 0 "$RUN_RC"
+else
+    fail "module ensure (create) returned id" "id was empty or null"
+fi
+
 # ============================================================
 section "11. Page Commands"
 # ============================================================

@@ -36,50 +36,99 @@ type ensureSpecs struct {
 
 // findEnsureSpecs locates the create, update, and list specs from cached specs.
 // Returns nil if the minimum required specs (create + list) are not found.
+//
+// Endpoints are picked by path shape, not by file order: a topic can cache
+// several POSTs (e.g. cycle's "Add Work Items", "Archive Cycle") and several
+// collection GETs ("List Archived Cycles"), which sort before the real
+// create/list endpoints. The create POST and the list GET share the
+// collection path; the update PATCH extends it by one id segment.
 func findEnsureSpecs(topicName string, cachedSpecs []docs.CachedSpec) *ensureSpecs {
-	// For list, find a GET endpoint that doesn't require a resource-specific
-	// path param (i.e., the collection endpoint, not a detail/get-by-id endpoint).
-	listSpec := findListSpec(cachedSpecs)
-
-	// For create, find the POST endpoint at the topic level.
-	createSpec := findSpecByMethod(cachedSpecs, "POST")
-
-	// For update, find PATCH or PUT.
-	updateSpec := findSpecByMethod(cachedSpecs, "PATCH")
-	if updateSpec == nil {
-		updateSpec = findSpecByMethod(cachedSpecs, "PUT")
-	}
-
-	if createSpec == nil || listSpec == nil {
+	createSpec := findCreateSpec(cachedSpecs)
+	if createSpec == nil {
 		return nil
 	}
-
+	listSpec := findListSpec(cachedSpecs, createSpec.PathTemplate)
+	if listSpec == nil {
+		return nil
+	}
 	return &ensureSpecs{
 		create: createSpec,
-		update: updateSpec,
+		update: findUpdateSpec(cachedSpecs, createSpec.PathTemplate),
 		list:   listSpec,
 	}
 }
 
-// findListSpec returns the GET spec that serves as the collection list endpoint.
-// It prefers GET endpoints without resource-specific path params (i.e., endpoints
-// that list all resources rather than getting a single one by ID).
-func findListSpec(specs []docs.CachedSpec) *docs.EndpointSpec {
-	var fallback *docs.EndpointSpec
+// findCreateSpec returns the first POST on a collection path (no resource
+// path params), falling back to the first POST.
+func findCreateSpec(specs []docs.CachedSpec) *docs.EndpointSpec {
 	for i := range specs {
-		if specs[i].Spec.Method != "GET" {
-			continue
-		}
-		if fallback == nil {
-			fallback = &specs[i].Spec
-		}
-		// A list endpoint has no resource-specific path params
-		// (only workspace_slug and project_id).
-		if !hasResourcePathParam(&specs[i].Spec) {
+		if specs[i].Spec.Method == "POST" && !hasResourcePathParam(&specs[i].Spec) {
 			return &specs[i].Spec
 		}
 	}
-	return fallback
+	return findSpecByMethod(specs, "POST")
+}
+
+// findUpdateSpec returns the first PATCH (else PUT) whose path is the
+// collection path plus one {param}/ segment, falling back to the first PATCH,
+// else the first PUT.
+func findUpdateSpec(specs []docs.CachedSpec, collectionPath string) *docs.EndpointSpec {
+	for _, method := range []string{"PATCH", "PUT"} {
+		for i := range specs {
+			if specs[i].Spec.Method == method && isDetailPathOf(specs[i].Spec.PathTemplate, collectionPath) {
+				return &specs[i].Spec
+			}
+		}
+	}
+	if s := findSpecByMethod(specs, "PATCH"); s != nil {
+		return s
+	}
+	return findSpecByMethod(specs, "PUT")
+}
+
+// isDetailPathOf reports whether path is collectionPath followed by exactly
+// one "{param}" segment (with an optional trailing slash).
+func isDetailPathOf(path, collectionPath string) bool {
+	base := strings.TrimRight(collectionPath, "/") + "/"
+	if !strings.HasPrefix(path, base) {
+		return false
+	}
+	seg := strings.TrimSuffix(path[len(base):], "/")
+	return len(seg) > 2 && seg[0] == '{' && seg[len(seg)-1] == '}' && !strings.ContainsAny(seg[1:len(seg)-1], "{}/")
+}
+
+// findListSpec returns the GET spec that serves as the collection list
+// endpoint: the first collection GET on collectionPath, else the first
+// collection GET (no resource-specific path params), else the first GET.
+func findListSpec(specs []docs.CachedSpec, collectionPath string) *docs.EndpointSpec {
+	var firstCollection, firstGET *docs.EndpointSpec
+	for i := range specs {
+		s := &specs[i].Spec
+		if s.Method != "GET" {
+			continue
+		}
+		if firstGET == nil {
+			firstGET = s
+		}
+		if hasResourcePathParam(s) {
+			continue
+		}
+		if samePath(s.PathTemplate, collectionPath) {
+			return s
+		}
+		if firstCollection == nil {
+			firstCollection = s
+		}
+	}
+	if firstCollection != nil {
+		return firstCollection
+	}
+	return firstGET
+}
+
+// samePath compares two path templates, ignoring a trailing slash.
+func samePath(a, b string) bool {
+	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
 
 // hasResourcePathParam returns true if the spec has path params beyond
@@ -89,7 +138,7 @@ func hasResourcePathParam(spec *docs.EndpointSpec) bool {
 		if p.Location != docs.ParamPath {
 			continue
 		}
-		if p.Name == "workspace_slug" || p.Name == "project_id" {
+		if p.Name == "workspace_slug" || p.Name == "slug" || p.Name == "project_id" {
 			continue
 		}
 		return true
@@ -120,7 +169,7 @@ Returns the resource either way (same output as create/get).`, topicName),
 	// Register flags from the create spec's params.
 	// Uses addFlag helpers to silently skip duplicates instead of panicking.
 	for _, p := range specs.create.Params {
-		if p.Name == "workspace_slug" || p.Name == "project_id" {
+		if p.Name == "workspace_slug" || p.Name == "slug" || p.Name == "project_id" {
 			continue
 		}
 		flagName := ParamToFlagName(p.Name)
@@ -513,7 +562,7 @@ func buildEnsureUpdateURL(client *api.Client, updateSpec *docs.EndpointSpec, res
 		if p.Location != docs.ParamPath {
 			continue
 		}
-		if p.Name == "workspace_slug" || p.Name == "project_id" {
+		if p.Name == "workspace_slug" || p.Name == "slug" || p.Name == "project_id" {
 			continue
 		}
 		placeholder := "{" + p.Name + "}"

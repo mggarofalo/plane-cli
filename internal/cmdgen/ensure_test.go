@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/mggarofalo/plane-cli/internal/api"
@@ -738,7 +739,7 @@ func TestFindListSpec(t *testing.T) {
 			}},
 		}
 
-		s := findListSpec(specs)
+		s := findListSpec(specs, "")
 		if s == nil {
 			t.Fatal("expected a spec")
 		}
@@ -758,7 +759,7 @@ func TestFindListSpec(t *testing.T) {
 			}},
 		}
 
-		s := findListSpec(specs)
+		s := findListSpec(specs, "")
 		if s == nil {
 			t.Fatal("expected a spec")
 		}
@@ -772,7 +773,7 @@ func TestFindListSpec(t *testing.T) {
 			{Spec: docs.EndpointSpec{Method: "POST", EntryTitle: "Create"}},
 		}
 
-		s := findListSpec(specs)
+		s := findListSpec(specs, "")
 		if s != nil {
 			t.Error("expected nil")
 		}
@@ -859,4 +860,158 @@ func containsSubstr(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// pathSpec builds a cached spec whose path params are derived from the
+// {placeholders} in path, as the docs parser produces them.
+func pathSpec(method, title, path string) docs.CachedSpec {
+	var params []docs.ParamSpec
+	for rest := path; ; {
+		i := strings.Index(rest, "{")
+		if i < 0 {
+			break
+		}
+		j := strings.Index(rest[i:], "}")
+		params = append(params, docs.ParamSpec{Name: rest[i+1 : i+j], Location: docs.ParamPath})
+		rest = rest[i+j+1:]
+	}
+	return docs.CachedSpec{Spec: docs.EndpointSpec{Method: method, EntryTitle: title, PathTemplate: path, Params: params}}
+}
+
+const projPrefix = "/api/v1/workspaces/{workspace_slug}/projects/{project_id}"
+
+func TestFindEnsureSpecs_PathShape(t *testing.T) {
+	tests := []struct {
+		name                         string
+		specs                        []docs.CachedSpec
+		wantCreate, wantList, wantUp string
+	}{
+		{
+			// Cache file-name order, as LoadTopicSpecs returns it.
+			name: "cycle",
+			specs: []docs.CachedSpec{
+				pathSpec("POST", "Add Work Items", projPrefix+"/cycles/{cycle_id}/cycle-issues/"),
+				pathSpec("POST", "Archive Cycle", projPrefix+"/cycles/{cycle_id}/archive/"),
+				pathSpec("POST", "Create Cycle", projPrefix+"/cycles/"),
+				pathSpec("DELETE", "Delete Cycle", projPrefix+"/cycles/{resource_id}/"),
+				pathSpec("GET", "Get Cycle", projPrefix+"/cycles/{resource_id}/"),
+				pathSpec("GET", "List Archived Cycles", projPrefix+"/archived-cycles/"),
+				pathSpec("GET", "List Cycle Work Items", projPrefix+"/cycles/{cycle_id}/cycle-issues/"),
+				pathSpec("GET", "List Cycles", projPrefix+"/cycles/"),
+				pathSpec("POST", "Transfer Work Items", projPrefix+"/cycles/{cycle_id}/transfer-issues/"),
+				pathSpec("PATCH", "Update Cycle", projPrefix+"/cycles/{resource_id}/"),
+			},
+			wantCreate: "Create Cycle", wantList: "List Cycles", wantUp: "Update Cycle",
+		},
+		{
+			name: "module",
+			specs: []docs.CachedSpec{
+				pathSpec("POST", "Add Work Items", projPrefix+"/modules/{module_id}/module-issues/"),
+				pathSpec("POST", "Archive Module", projPrefix+"/modules/{resource_id}/archive/"),
+				pathSpec("POST", "Create Module", projPrefix+"/modules/"),
+				pathSpec("GET", "Get Module", projPrefix+"/modules/{resource_id}/"),
+				pathSpec("GET", "List Archived Modules", projPrefix+"/archived-modules/"),
+				pathSpec("GET", "List Modules", projPrefix+"/modules/"),
+				pathSpec("PATCH", "Update Module", projPrefix+"/modules/{resource_id}/"),
+			},
+			wantCreate: "Create Module", wantList: "List Modules", wantUp: "Update Module",
+		},
+		{
+			name: "label unchanged",
+			specs: []docs.CachedSpec{
+				pathSpec("POST", "Create Label", projPrefix+"/labels/"),
+				pathSpec("GET", "Get Label", projPrefix+"/labels/{label_id}/"),
+				pathSpec("GET", "List Labels", projPrefix+"/labels/"),
+				pathSpec("PATCH", "Update Label", projPrefix+"/labels/{label_id}/"),
+			},
+			wantCreate: "Create Label", wantList: "List Labels", wantUp: "Update Label",
+		},
+		{
+			name: "issue skips search and sequence-id GETs",
+			specs: []docs.CachedSpec{
+				pathSpec("POST", "Create Work Item", projPrefix+"/work-items/"),
+				pathSpec("GET", "Get by Sequence ID", "/api/v1/workspaces/{workspace_slug}/work-items/{project_identifier}-{issue_identifier}/"),
+				pathSpec("GET", "Get Work Item", projPrefix+"/work-items/{resource_id}/"),
+				pathSpec("GET", "List Work Items", projPrefix+"/work-items/"),
+				pathSpec("GET", "Search Work Items", "/api/v1/workspaces/{workspace_slug}/work-items/search/"),
+				pathSpec("PATCH", "Update Work Item", projPrefix+"/work-items/{resource_id}/"),
+			},
+			wantCreate: "Create Work Item", wantList: "List Work Items", wantUp: "Update Work Item",
+		},
+		{
+			name: "update skips a nested PATCH that sorts first",
+			specs: []docs.CachedSpec{
+				pathSpec("PATCH", "Complete Upload", projPrefix+"/things/{thing_id}/uploads/{resource_id}/"),
+				pathSpec("POST", "Create Thing", projPrefix+"/things/"),
+				pathSpec("GET", "List Things", projPrefix+"/things/"),
+				pathSpec("PATCH", "Update Thing", projPrefix+"/things/{resource_id}/"),
+			},
+			wantCreate: "Create Thing", wantList: "List Things", wantUp: "Update Thing",
+		},
+		{
+			name: "falls back when nothing fits the pattern",
+			specs: []docs.CachedSpec{
+				pathSpec("POST", "Do Thing", projPrefix+"/things/{thing_id}/do/"),
+				pathSpec("GET", "Get Thing", projPrefix+"/things/{thing_id}/"),
+				pathSpec("PUT", "Replace Thing", projPrefix+"/other/{thing_id}/x/"),
+			},
+			wantCreate: "Do Thing", wantList: "Get Thing", wantUp: "Replace Thing",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findEnsureSpecs("x", tt.specs)
+			if got == nil {
+				t.Fatal("expected ensure specs")
+			}
+			if got.create.EntryTitle != tt.wantCreate {
+				t.Errorf("create = %q, want %q", got.create.EntryTitle, tt.wantCreate)
+			}
+			if got.list.EntryTitle != tt.wantList {
+				t.Errorf("list = %q, want %q", got.list.EntryTitle, tt.wantList)
+			}
+			if got.update == nil || got.update.EntryTitle != tt.wantUp {
+				t.Errorf("update = %v, want %q", got.update, tt.wantUp)
+			}
+		})
+	}
+}
+
+func TestBuildEnsureCommand_CycleHasNameFlag(t *testing.T) {
+	create := pathSpec("POST", "Create Cycle", projPrefix+"/cycles/")
+	create.Spec.Params = append(create.Spec.Params, docs.ParamSpec{Name: "name", Type: "string", Location: docs.ParamBody})
+	specs := []docs.CachedSpec{
+		pathSpec("POST", "Add Work Items", projPrefix+"/cycles/{cycle_id}/cycle-issues/"),
+		create,
+		pathSpec("GET", "List Cycles", projPrefix+"/cycles/"),
+	}
+	es := findEnsureSpecs("cycle", specs)
+	cmd := BuildEnsureCommand("cycle", es, &Deps{})
+	if cmd.Flags().Lookup("name") == nil {
+		t.Error("cycle ensure should have --name")
+	}
+	if cmd.Flags().Lookup("issues") != nil || cmd.Flags().Lookup("cycle-id") != nil {
+		t.Error("cycle ensure should not carry add-work-items flags")
+	}
+}
+
+func TestIsDetailPathOf(t *testing.T) {
+	base := projPrefix + "/things/"
+	tests := []struct {
+		path string
+		want bool
+	}{
+		{projPrefix + "/things/{resource_id}/", true},
+		{projPrefix + "/things/{resource_id}", true},
+		{projPrefix + "/things/{a}/{b}/", false},
+		{projPrefix + "/things/{a}/x/", false},
+		{projPrefix + "/things/", false},
+		{projPrefix + "/other/{id}/", false},
+		{projPrefix + "/things/x/", false},
+	}
+	for _, tt := range tests {
+		if got := isDetailPathOf(tt.path, base); got != tt.want {
+			t.Errorf("isDetailPathOf(%q) = %v, want %v", tt.path, got, tt.want)
+		}
+	}
 }
