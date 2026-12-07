@@ -17,16 +17,20 @@ With `--batch`, a generated POST, PATCH or PUT command SHALL read stdin as JSON 
 - **WHEN** the user runs `plane label list -p FOO --batch`
 - **THEN** the command fails with `--batch is only supported for POST, PATCH, and PUT methods (got GET)`
 
-### Requirement: Required flags still apply in Mode A
-For a Mode A command, Cobra's required-flag check SHALL run before batch mode starts, so every required flag SHALL also be given on the command line. Batch mode SHALL ignore those flag values and use only the stdin lines.
+### Requirement: Required flags in Mode A
+A Mode A command SHALL fail with `required flag(s) "<a>", "<b>" not set` (names sorted) and exit code 1, before any request, when a required flag is missing, except with `--batch`, where required flags SHALL not be needed. Flag values given alongside `--batch` SHALL be ignored; only the stdin lines are sent.
 
 #### Scenario: Batch create without the required flag
-- **WHEN** the cached `Create Label` spec requires `name` and the user pipes JSON Lines into `plane label create -p FOO --batch`
-- **THEN** the command fails with `required flag(s) "name" not set` and exit code 1, and stdin is not read
+- **WHEN** the cached `Create Label` spec requires `name` and the user pipes `{"name":"a"}` into `plane label create -p FOO --batch`
+- **THEN** one label is created from the line, stdout carries `{"result":…}` and stderr ends with `1 succeeded, 0 failed`
 
 #### Scenario: Placeholder flag
 - **WHEN** the user runs `plane label create -p FOO --name unused --batch` with two lines on stdin
 - **THEN** two labels are created from the lines and `unused` is not sent
+
+#### Scenario: Missing required flag without batch
+- **WHEN** the user runs `plane label create -p FOO` without `--name`
+- **THEN** stderr shows `required flag(s) "name" not set`, the exit code is 1, and no request is sent
 
 ### Requirement: One URL for the whole batch
 The request URL SHALL be built once from the workspace and project; per-line path parameters SHALL not be supported. When the path template still has a `{…}` placeholder after `{workspace_slug}` and `{project_id}` are filled, the command SHALL fail with `--batch requires all path parameters to be provided via global flags; unresolved: <path>`.
