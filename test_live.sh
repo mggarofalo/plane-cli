@@ -202,20 +202,20 @@ else
     pass "issue create returned valid id"
 
     # 4c. Get the issue
-    run plane issue get -p "$PROJECT" --work-item-id "$ISSUE_ID"
+    run plane issue get -p "$PROJECT" --resource-id "$ISSUE_ID"
     assert_rc "issue get exits 0" 0 "$RUN_RC"
     assert_contains "issue get returns correct name" "$RUN_STDOUT" "$ISSUE_NAME"
 
     # 4d. Get issue as table
-    run plane issue get -p "$PROJECT" --work-item-id "$ISSUE_ID" --output table
+    run plane issue get -p "$PROJECT" --resource-id "$ISSUE_ID" --output table
     assert_rc "issue get table exits 0" 0 "$RUN_RC"
 
     # 4e. Update the issue
-    run plane issue update -p "$PROJECT" --work-item-id "$ISSUE_ID" --priority high
+    run plane issue update -p "$PROJECT" --resource-id "$ISSUE_ID" --priority high
     assert_rc "issue update exits 0" 0 "$RUN_RC"
 
     # Verify update
-    run plane issue get -p "$PROJECT" --work-item-id "$ISSUE_ID" --output json
+    run plane issue get -p "$PROJECT" --resource-id "$ISSUE_ID" --output json
     UPDATED_PRIORITY=$(echo "$RUN_STDOUT" | jq -r '.priority' 2>/dev/null)
     if [ "$UPDATED_PRIORITY" = "high" ]; then
         pass "issue update changed priority to high"
@@ -224,11 +224,11 @@ else
     fi
 
     # 4f. Delete the issue
-    run plane issue delete -p "$PROJECT" --work-item-id "$ISSUE_ID"
+    run plane issue delete -p "$PROJECT" --resource-id "$ISSUE_ID"
     assert_rc "issue delete exits 0" 0 "$RUN_RC"
 
     # Verify deletion (should 404)
-    run plane issue get -p "$PROJECT" --work-item-id "$ISSUE_ID"
+    run plane issue get -p "$PROJECT" --resource-id "$ISSUE_ID"
     if [ "$RUN_RC" -ne 0 ]; then
         pass "issue get after delete returns error"
     else
@@ -486,7 +486,7 @@ else
 fi
 
 # Invalid UUID for path param
-run plane issue get -p "$PROJECT" --work-item-id "not-a-uuid"
+run plane issue get -p "$PROJECT" --resource-id "not-a-uuid"
 if [ "$RUN_RC" -ne 0 ]; then
     pass "issue get with invalid id fails"
 else
@@ -599,7 +599,7 @@ fi
 
 # Cleanup
 if [ -n "$SEARCH_ISSUE_ID" ] && [ "$SEARCH_ISSUE_ID" != "null" ]; then
-    run plane issue delete -p "$PROJECT" --work-item-id "$SEARCH_ISSUE_ID"
+    run plane issue delete -p "$PROJECT" --resource-id "$SEARCH_ISSUE_ID"
 fi
 
 # ============================================================
@@ -636,7 +636,7 @@ fi
 
 # Cleanup
 if [ -n "$SEQ_ISSUE_ID" ] && [ "$SEQ_ISSUE_ID" != "null" ]; then
-    run plane issue delete -p "$PROJECT" --work-item-id "$SEQ_ISSUE_ID"
+    run plane issue delete -p "$PROJECT" --resource-id "$SEQ_ISSUE_ID"
 fi
 
 # ============================================================
@@ -663,7 +663,7 @@ if [ -n "$STATE_NAME" ] && [ "$STATE_NAME" != "null" ]; then
         RESOLVER_ISSUE_ID=$(echo "$RUN_STDOUT" | jq -r '.id' 2>/dev/null)
         # Cleanup
         if [ -n "$RESOLVER_ISSUE_ID" ] && [ "$RESOLVER_ISSUE_ID" != "null" ]; then
-            run plane issue delete -p "$PROJECT" --work-item-id "$RESOLVER_ISSUE_ID"
+            run plane issue delete -p "$PROJECT" --resource-id "$RESOLVER_ISSUE_ID"
         fi
     else
         fail "name-to-UUID resolution for state" "exit $RUN_RC: $(echo "$RUN_STDERR" | head -2)"
@@ -698,7 +698,7 @@ if [ -n "$ACT_ISSUE_ID" ] && [ "$ACT_ISSUE_ID" != "null" ]; then
         fail "activity list" "exit $RUN_RC: $(echo "$RUN_STDERR" | head -2)"
     fi
     # Cleanup
-    run plane issue delete -p "$PROJECT" --work-item-id "$ACT_ISSUE_ID"
+    run plane issue delete -p "$PROJECT" --resource-id "$ACT_ISSUE_ID"
 fi
 
 # ============================================================
@@ -724,7 +724,7 @@ if [ -n "$CMT_ISSUE_ID" ] && [ "$CMT_ISSUE_ID" != "null" ]; then
     fi
 
     # Cleanup
-    run plane issue delete -p "$PROJECT" --work-item-id "$CMT_ISSUE_ID"
+    run plane issue delete -p "$PROJECT" --resource-id "$CMT_ISSUE_ID"
 fi
 
 # ============================================================
@@ -755,7 +755,7 @@ if [ -n "$LINK_ISSUE_ID" ] && [ "$LINK_ISSUE_ID" != "null" ]; then
     fi
 
     # Cleanup
-    run plane issue delete -p "$PROJECT" --work-item-id "$LINK_ISSUE_ID"
+    run plane issue delete -p "$PROJECT" --resource-id "$LINK_ISSUE_ID"
 fi
 
 # ============================================================
@@ -816,7 +816,7 @@ if [ -n "$CR_ISSUE_ID" ] && [ "$CR_ISSUE_ID" != "null" ] && [ -n "$CR_CYCLE_ID" 
     fi
 
     # Cleanup
-    run plane issue delete -p "$PROJECT" --work-item-id "$CR_ISSUE_ID"
+    run plane issue delete -p "$PROJECT" --resource-id "$CR_ISSUE_ID"
     run plane cycle delete -p "$PROJECT" --cycle-id "$CR_CYCLE_ID"
 else
     fail "cross-resource setup" "could not create issue ($CR_ISSUE_ID) or cycle ($CR_CYCLE_ID)"
@@ -848,7 +848,7 @@ if [ -n "$MR_ISSUE_ID" ] && [ "$MR_ISSUE_ID" != "null" ] && [ -n "$MR_MODULE_ID"
     fi
 
     # Cleanup
-    run plane issue delete -p "$PROJECT" --work-item-id "$MR_ISSUE_ID"
+    run plane issue delete -p "$PROJECT" --resource-id "$MR_ISSUE_ID"
     run plane module delete -p "$PROJECT" --module-id "$MR_MODULE_ID"
 else
     fail "module cross-resource setup" "could not create issue or module"

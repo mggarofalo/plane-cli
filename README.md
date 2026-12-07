@@ -180,8 +180,8 @@ Path and body parameters that accept UUIDs also accept human-readable names. The
 
 ```bash
 # These are equivalent:
-plane issue update -p MYPROJECT --work-item-id <uuid> --state <state-uuid>
-plane issue update -p MYPROJECT --work-item-id <uuid> --state "In Progress"
+plane issue update -p MYPROJECT --resource-id <uuid> --state <state-uuid>
+plane issue update -p MYPROJECT --resource-id <uuid> --state "In Progress"
 
 # Project identifiers resolve to UUIDs:
 plane issue list -p MYPROJECT    # resolved from identifier
