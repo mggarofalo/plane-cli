@@ -244,8 +244,15 @@ try {
         $ErrorActionPreference = 'SilentlyContinue'
 
         Write-Info 'Initializing API spec cache...'
-        & plane docs update-specs *>$null
-        if ($LASTEXITCODE -ne 0) {
+        # try/catch: a binary that cannot start at all throws instead of
+        # setting $LASTEXITCODE; the install must still finish.
+        try {
+            & plane docs update-specs *>$null
+            $SpecsOk = ($LASTEXITCODE -eq 0)
+        } catch {
+            $SpecsOk = $false
+        }
+        if (-not $SpecsOk) {
             Write-Info 'Spec cache initialization skipped (authentication may be required).'
         }
 
@@ -253,8 +260,13 @@ try {
         $SkillDir = Join-Path $HOME '.claude' 'skills' 'plane'
         Write-Info "Generating Claude Code skill in $SkillDir..."
         New-Item -ItemType Directory -Path $SkillDir -Force | Out-Null
-        & plane skills generate --output $SkillDir *>$null
-        if ($LASTEXITCODE -ne 0) {
+        try {
+            & plane skills generate --output $SkillDir *>$null
+            $SkillsOk = ($LASTEXITCODE -eq 0)
+        } catch {
+            $SkillsOk = $false
+        }
+        if (-not $SkillsOk) {
             Write-Info 'Skill generation skipped.'
         }
 
