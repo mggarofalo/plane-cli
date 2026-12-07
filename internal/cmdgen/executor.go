@@ -440,7 +440,7 @@ func buildURL(client *api.Client, spec *docs.EndpointSpec, cmd *cobra.Command, p
 			return "", fmt.Errorf("required path parameter --%s not provided", flagName)
 		}
 		// Resolve name to UUID if needed
-		resolved, resolveErr := resolveIfNeeded(cmd.Context(), val, p.Name, client, projectID, deps)
+		resolved, resolveErr := resolvePathParam(cmd.Context(), val, spec, p.Name, deps)
 		if resolveErr != nil {
 			return "", resolveErr
 		}
@@ -492,7 +492,7 @@ func buildURLFromArgs(client *api.Client, spec *docs.EndpointSpec, parsed *Parse
 		if val == "" {
 			return "", fmt.Errorf("required path parameter --%s not provided", flagName)
 		}
-		resolved, resolveErr := resolveIfNeeded(context.Background(), val, p.Name, client, projectID, deps)
+		resolved, resolveErr := resolvePathParam(context.Background(), val, spec, p.Name, deps)
 		if resolveErr != nil {
 			return "", resolveErr
 		}
@@ -822,6 +822,30 @@ var issueRefParams = map[string]bool{
 	"related_issue": true,
 }
 
+// workItemTopics are topics whose own resource is a work item, so their
+// generic resource_id path parameter identifies a work item.
+var workItemTopics = map[string]bool{
+	"issue": true,
+	"epic":  true,
+}
+
+// ResolutionParam returns the parameter name that resolution should treat
+// param as on the given topic. Plane names many detail-path parameters
+// resource_id, whose meaning depends on the topic: on a work-item topic it is
+// a work-item reference (resolved as work_item_id); elsewhere it is an opaque
+// primary key and "" is returned, meaning "never resolve". Every other name
+// is returned unchanged. Resolution, help hints and skill notes all go
+// through this so the CLI, MCP server and generated skill agree.
+func ResolutionParam(topic, param string) string {
+	if param == "resource_id" {
+		if workItemTopics[topic] {
+			return "work_item_id"
+		}
+		return ""
+	}
+	return param
+}
+
 // resolvableParams are body parameter names (without _id suffix) that accept
 // UUIDs but whose API field name doesn't end with _id. When the user passes a
 // human-readable name for one of these, we resolve it to a UUID.
@@ -838,6 +862,23 @@ var resolvableParams = map[string]string{
 // returns a ResolutionError instead. If --no-resolve is active, the value is
 // returned as-is without any resolution attempts.
 func resolveIfNeeded(ctx context.Context, value, paramName string, client *api.Client, projectID string, deps *Deps) (string, error) {
+	return resolveAs(ctx, value, paramName, paramName, deps)
+}
+
+// resolvePathParam resolves a path parameter's value, interpreting the
+// parameter by its meaning on the spec's topic (see ResolutionParam).
+// Warnings and errors name the parameter as the user knows it.
+func resolvePathParam(ctx context.Context, value string, spec *docs.EndpointSpec, paramName string, deps *Deps) (string, error) {
+	return resolveAs(ctx, value, ResolutionParam(spec.TopicName, paramName), paramName, deps)
+}
+
+// resolveAs resolves value as if it were for parameter resolveName, naming
+// displayName in warnings. An empty resolveName means "never resolve".
+func resolveAs(ctx context.Context, value, resolveName, displayName string, deps *Deps) (string, error) {
+	paramName := resolveName
+	if paramName == "" {
+		return value, nil
+	}
 	if IsNoResolve(deps) {
 		return value, nil
 	}
@@ -852,14 +893,14 @@ func resolveIfNeeded(ctx context.Context, value, paramName string, client *api.C
 			return resolved, nil
 		}
 		// Sequence ID looked right but could not be resolved
-		return warnOrFailResolution(value, paramName, deps)
+		return warnOrFailResolution(value, displayName, deps)
 	}
 
 	// Standard _id suffix params (e.g., state_id, label_id)
 	if strings.HasSuffix(paramName, "_id") {
 		resolved, err := ResolveNameToUUID(ctx, value, paramName, deps)
 		if err != nil {
-			return warnOrFailResolution(value, paramName, deps)
+			return warnOrFailResolution(value, displayName, deps)
 		}
 		return resolved, nil
 	}
@@ -868,7 +909,7 @@ func resolveIfNeeded(ctx context.Context, value, paramName string, client *api.C
 	if resourceName, ok := resolvableParams[paramName]; ok {
 		resolved, err := ResolveNameToUUID(ctx, value, resourceName+"_id", deps)
 		if err != nil {
-			return warnOrFailResolution(value, paramName, deps)
+			return warnOrFailResolution(value, displayName, deps)
 		}
 		return resolved, nil
 	}
@@ -1061,13 +1102,14 @@ func GenerateHelp(w io.Writer, topicName, cmdName string, spec *docs.EndpointSpe
 			req = " (required)"
 		}
 
-		hint := paramResolutionHint(p.Name)
+		resolveAs := ResolutionParam(spec.TopicName, p.Name)
+		hint := paramResolutionHint(resolveAs)
 
 		// Track resolvable params for summary
-		if IsResolvableParam(p.Name) {
+		if IsResolvableParam(resolveAs) {
 			resolvableNames = append(resolvableNames, ParamToFlagName(p.Name))
 		}
-		if IsIssueRefParam(p.Name) {
+		if IsIssueRefParam(resolveAs) {
 			issueRefNames = append(issueRefNames, ParamToFlagName(p.Name))
 		}
 

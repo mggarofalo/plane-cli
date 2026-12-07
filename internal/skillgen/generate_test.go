@@ -174,7 +174,7 @@ func TestFilterAndSortParams(t *testing.T) {
 		{Name: "alpha", Type: "string", Required: false},
 	}
 
-	result := filterAndSortParams(params)
+	result := filterAndSortParams("issue", params)
 
 	// Hidden params excluded
 	for _, p := range result {
@@ -228,7 +228,7 @@ func TestParamAnnotations(t *testing.T) {
 		{Name: "name", Type: "string"},
 	}
 
-	result := filterAndSortParams(params)
+	result := filterAndSortParams("issue", params)
 
 	annotations := make(map[string]ParamData)
 	for _, p := range result {
@@ -360,5 +360,18 @@ func TestPKAnnotationInResources(t *testing.T) {
 	// pk should appear with the "resource UUID" annotation
 	if !strings.Contains(res, "resource UUID") {
 		t.Error("resources.md should annotate --pk with 'resource UUID' hint")
+	}
+}
+
+func TestFilterAndSortParams_ResourceIDByTopic(t *testing.T) {
+	params := []docs.ParamSpec{{Name: "resource_id", Type: "string", Required: true}}
+
+	issue := filterAndSortParams("issue", params)
+	if len(issue) != 1 || !issue[0].IssueRef || issue[0].Resolvable {
+		t.Errorf("issue resource_id: want IssueRef only, got %+v", issue)
+	}
+	cycle := filterAndSortParams("cycle", params)
+	if len(cycle) != 1 || cycle[0].IssueRef || cycle[0].Resolvable {
+		t.Errorf("cycle resource_id: want no resolution notes, got %+v", cycle)
 	}
 }

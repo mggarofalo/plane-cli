@@ -1,6 +1,7 @@
 package cmdgen
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mggarofalo/plane-cli/internal/docs"
@@ -231,5 +232,16 @@ func TestBuildTopicCommand_NoPanicOnBadSpec(t *testing.T) {
 	}
 	if !cmd.HasSubCommands() {
 		t.Error("expected subcommands")
+	}
+}
+
+func TestBuildEndpointCommand_ResourceIDUsageByTopic(t *testing.T) {
+	issueCmd := BuildEndpointCommand("issue", "get", resourceIDSpec("issue", "work-items"), &Deps{})
+	if f := issueCmd.Flags().Lookup("resource-id"); f == nil || !strings.Contains(f.Usage, "sequence ID") {
+		t.Errorf("issue get --resource-id should advertise sequence IDs, got %+v", f)
+	}
+	cycleCmd := BuildEndpointCommand("cycle", "get", resourceIDSpec("cycle", "cycles"), &Deps{})
+	if f := cycleCmd.Flags().Lookup("resource-id"); f == nil || strings.Contains(f.Usage, "accepts") {
+		t.Errorf("cycle get --resource-id should carry no resolution hint, got %+v", f)
 	}
 }
