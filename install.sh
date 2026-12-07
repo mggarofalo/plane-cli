@@ -217,6 +217,7 @@ configure_mcp() {
 
     if [ ! -f "$SETTINGS_FILE" ]; then
         # Create new settings file
+        MCP_CONFIGURED=true
         cat > "$SETTINGS_FILE" <<'MCPEOF'
 {
   "mcpServers": {
@@ -277,6 +278,7 @@ with open(settings_file, "w") as f:
     f.write("\n")
 PYEOF
         then
+            MCP_CONFIGURED=true
             info "Merged Plane MCP configuration into ${SETTINGS_FILE}."
         elif [ $? -eq 3 ]; then
             unreadable_settings
@@ -286,11 +288,25 @@ PYEOF
         fi
     elif command -v jq > /dev/null 2>&1; then
         # Fall back to jq. An empty file holds no settings, so start from {}.
+        # A file that cannot be read is never treated as empty.
+        if [ ! -r "$SETTINGS_FILE" ]; then
+            info "WARNING: Could not read ${SETTINGS_FILE}."
+            manual_mcp_snippet
+            return
+        fi
         JQ_MERGE='.mcpServers.plane = {"command": "plane", "args": ["mcp", "--quiet"]}'
+        # grep exits 1 only when the file is blank; 2 is an error, not "empty".
+        BLANK_CHECK=0
+        grep -q '[^[:space:]]' "$SETTINGS_FILE" || BLANK_CHECK=$?
+        if [ "$BLANK_CHECK" -gt 1 ]; then
+            info "WARNING: Could not read ${SETTINGS_FILE}."
+            manual_mcp_snippet
+            return
+        fi
         TMP_SETTINGS="$(mktemp)"
-        if [ -z "$(tr -d ' \t\r\n' < "$SETTINGS_FILE")" ]; then
+        if [ "$BLANK_CHECK" -eq 1 ]; then
             jq -n "{} | ${JQ_MERGE}" > "$TMP_SETTINGS"
-        elif jq -e 'type == "object"' "$SETTINGS_FILE" > /dev/null 2>&1; then
+        elif jq -es 'length == 1 and (.[0] | type == "object")' "$SETTINGS_FILE" > /dev/null 2>&1; then
             if ! jq "$JQ_MERGE" "$SETTINGS_FILE" > "$TMP_SETTINGS"; then
                 rm -f "$TMP_SETTINGS"
                 info "WARNING: Could not update ${SETTINGS_FILE}."
@@ -303,6 +319,7 @@ PYEOF
             return
         fi
         mv "$TMP_SETTINGS" "$SETTINGS_FILE"
+        MCP_CONFIGURED=true
         info "Merged Plane MCP configuration into ${SETTINGS_FILE}."
     else
         info "WARNING: Neither python nor jq found. Cannot merge MCP config."
@@ -323,6 +340,7 @@ unreadable_settings() {
     manual_mcp_snippet
 }
 
+MCP_CONFIGURED=false
 if [ "$WITH_MCP" = "true" ]; then
     configure_mcp
 fi
@@ -349,8 +367,10 @@ fi
 
 info ""
 info "plane-cli ${VERSION} installed successfully!"
-if [ "$WITH_MCP" = "true" ]; then
+if [ "$MCP_CONFIGURED" = "true" ]; then
     info "MCP server configured. Restart Claude Code to activate."
+elif [ "$WITH_MCP" = "true" ]; then
+    info "MCP server NOT configured; see the warning above."
 fi
 info ""
 info "Get started:"

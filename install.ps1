@@ -29,6 +29,7 @@ function Install-PlaneCli {
 $ErrorActionPreference = 'Stop'
 
 $WithMcp = $env:PLANE_WITH_MCP -eq '1'
+$McpConfigured = $false
 $InstallDir = $env:PLANE_INSTALL_DIR
 
 $Repo = 'mggarofalo/plane-cli'
@@ -176,7 +177,7 @@ try {
         if (Test-Path $SettingsFile) {
             # Read and merge. A file that is not a JSON object is never
             # rewritten: the user's other settings would be lost.
-            $Raw = Get-Content $SettingsFile -Raw
+            $Raw = [System.IO.File]::ReadAllText($SettingsFile)
             $Settings = $null
             $Readable = $true
             if ($Raw -and $Raw.Trim()) {
@@ -199,9 +200,9 @@ try {
                 Write-Info "Please manually add the following to ${SettingsFile}:"
                 Write-Info $ManualSnippet
             } else {
-                # Ensure mcpServers property exists
-                if (-not ($Settings.PSObject.Properties.Name -contains 'mcpServers')) {
-                    $Settings | Add-Member -NotePropertyName 'mcpServers' -NotePropertyValue ([PSCustomObject]@{})
+                # Ensure mcpServers is an object (missing, null or another type is replaced)
+                if (-not ($Settings.mcpServers -is [System.Management.Automation.PSCustomObject])) {
+                    $Settings | Add-Member -NotePropertyName 'mcpServers' -NotePropertyValue ([PSCustomObject]@{}) -Force
                 }
 
                 # Add or update the plane server
@@ -215,6 +216,7 @@ try {
                 # Write UTF-8 without BOM (PS 5.x's -Encoding UTF8 emits a BOM which breaks JSON parsers)
                 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
                 [System.IO.File]::WriteAllText($SettingsFile, (($Settings | ConvertTo-Json -Depth 10) + "`n"), $Utf8NoBom)
+                $McpConfigured = $true
                 Write-Info "Merged Plane MCP configuration into $SettingsFile."
             }
         } else {
@@ -227,6 +229,7 @@ try {
             # Write UTF-8 without BOM (PS 5.x's -Encoding UTF8 emits a BOM which breaks JSON parsers)
             $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
             [System.IO.File]::WriteAllText($SettingsFile, (($Settings | ConvertTo-Json -Depth 10) + "`n"), $Utf8NoBom)
+            $McpConfigured = $true
             Write-Info "Created $SettingsFile with Plane MCP configuration."
         }
     }
@@ -264,8 +267,10 @@ try {
 
     Write-Info ''
     Write-Info "plane-cli $Version installed successfully!"
-    if ($WithMcp) {
+    if ($McpConfigured) {
         Write-Info 'MCP server configured. Restart Claude Code to activate.'
+    } elseif ($WithMcp) {
+        Write-Info 'MCP server NOT configured; see the warning above.'
     }
     Write-Info ''
     Write-Info 'Get started:'
